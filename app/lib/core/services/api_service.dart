@@ -106,4 +106,41 @@ class ApiService {
     );
     return res.data as Map<String, dynamic>;
   }
+
+  // ── Merchants ──────────────────────────────────────────────────────────
+  Future<List<MerchantModel>> getMerchants() async {
+    final res = await _dio.get(
+      '/merchants',
+      queryParameters: {'device_token': deviceToken},
+    );
+    return (res.data as List)
+        .map((e) => MerchantModel.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<MerchantModel> updateMerchant(String merchantId, String category) async {
+    final res = await _dio.patch(
+      '/merchants/${Uri.encodeComponent(merchantId)}',
+      data: {'device_token': deviceToken, 'category': category},
+    );
+    return MerchantModel.fromJson(res.data as Map<String, dynamic>);
+  }
+
+  Future<void> forgetMerchant(String merchantId) async {
+    await _dio.delete(
+      '/merchants/${Uri.encodeComponent(merchantId)}',
+      queryParameters: {'device_token': deviceToken},
+    );
+  }
+
+  // ── Account ────────────────────────────────────────────────────────────
+  /// Deletes all of this device's transactions, labels, anomalies and
+  /// forecasts on the server. Returns the number of rows removed per table.
+  Future<Map<String, dynamic>> clearAllData() async {
+    final res = await _dio.delete(
+      '/users/data',
+      queryParameters: {'device_token': deviceToken},
+    );
+    return res.data as Map<String, dynamic>;
+  }
 }

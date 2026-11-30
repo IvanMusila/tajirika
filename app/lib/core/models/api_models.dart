@@ -249,3 +249,33 @@ class AnomalyModel {
         detectedAt: DateTime.parse(j['detected_at'] as String),
       );
 }
+
+class MerchantModel {
+  final String merchantId;
+  final String merchantName;
+  final String category;
+  final int txCount;
+  final double totalAmount;
+  final DateTime lastSeen;
+  final bool saved;
+
+  const MerchantModel({
+    required this.merchantId,
+    required this.merchantName,
+    required this.category,
+    required this.txCount,
+    required this.totalAmount,
+    required this.lastSeen,
+    required this.saved,
+  });
+
+  factory MerchantModel.fromJson(Map<String, dynamic> j) => MerchantModel(
+        merchantId: j['merchant_id'] as String,
+        merchantName: j['merchant_name'] as String,
+        category: j['category'] as String,
+        txCount: j['tx_count'] as int,
+        totalAmount: (j['total_amount'] as num).toDouble(),
+        lastSeen: DateTime.parse(j['last_seen'] as String),
+        saved: j['saved'] as bool,
+      );
+}

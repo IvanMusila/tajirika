@@ -4,11 +4,15 @@ import 'package:go_router/go_router.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_text_styles.dart';
 import '../../../shared/widgets/pin_keypad.dart';
+import '../../../core/services/storage_service.dart';
 import '../providers/auth_provider.dart';
 import '../../../router/app_router.dart';
 
 class PinSetupScreen extends ConsumerStatefulWidget {
-  const PinSetupScreen({super.key});
+  /// true when opened from Settings → Change PIN: verifies the current PIN
+  /// first and returns to Settings when done.
+  final bool isChange;
+  const PinSetupScreen({super.key, this.isChange = false});
 
   @override
   ConsumerState<PinSetupScreen> createState() => _PinSetupScreenState();
@@ -19,11 +23,33 @@ class _PinSetupScreenState extends ConsumerState<PinSetupScreen> {
   String _confirmPin = '';
   bool _isConfirming = false;
   String _errorMessage = '';
+  String _currentPin = '';
+  late bool _isVerifying = widget.isChange;
+
+  Future<void> _verifyCurrent() async {
+    final saved = await StorageService.getPin();
+    if (!mounted) return;
+    setState(() {
+      if (saved == _currentPin) {
+        _isVerifying = false;
+      } else {
+        _errorMessage = 'Incorrect PIN. Try again.';
+      }
+      _currentPin = '';
+    });
+  }
 
   void _onKeyTap(String digit) {
     setState(() {
       _errorMessage = '';
-      if (!_isConfirming) {
+      if (_isVerifying) {
+        if (_currentPin.length < 4) {
+          _currentPin += digit;
+          if (_currentPin.length == 4) {
+            Future.delayed(const Duration(milliseconds: 200), _verifyCurrent);
+          }
+        }
+      } else if (!_isConfirming) {
         if (_pin.length < 4) {
           _pin += digit;
           if (_pin.length == 4) {
@@ -44,7 +70,11 @@ class _PinSetupScreenState extends ConsumerState<PinSetupScreen> {
   void _onDelete() {
     setState(() {
       _errorMessage = '';
-      if (_isConfirming) {
+      if (_isVerifying) {
+        if (_currentPin.isNotEmpty) {
+          _currentPin = _currentPin.substring(0, _currentPin.length - 1);
+        }
+      } else if (_isConfirming) {
         if (_confirmPin.isNotEmpty) {
           _confirmPin = _confirmPin.substring(0, _confirmPin.length - 1);
         }
@@ -59,7 +89,15 @@ class _PinSetupScreenState extends ConsumerState<PinSetupScreen> {
   Future<void> _validateAndSave() async {
     if (_pin == _confirmPin) {
       await ref.read(authProvider.notifier).setupPin(_pin);
-      if (mounted) context.go(AppRoutes.dashboard);
+      if (!mounted) return;
+      if (widget.isChange) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('PIN changed')),
+        );
+        context.go(AppRoutes.settings);
+      } else {
+        context.go(AppRoutes.dashboard);
+      }
     } else {
       setState(() {
         _errorMessage = 'PINs do not match. Try again.';
@@ -72,7 +110,18 @@ class _PinSetupScreenState extends ConsumerState<PinSetupScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final currentPin = _isConfirming ? _confirmPin : _pin;
+    final currentPin =
+        _isVerifying ? _currentPin : (_isConfirming ? _confirmPin : _pin);
+    final title = _isVerifying
+        ? 'Enter current PIN'
+        : _isConfirming
+            ? 'Confirm your PIN'
+            : (widget.isChange ? 'Enter new PIN' : 'Create a PIN');
+    final subtitle = _isVerifying
+        ? "Verify it's you before changing your PIN"
+        : _isConfirming
+            ? 'Enter your PIN again to confirm'
+            : 'This PIN secures your Tajirika data';
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -81,7 +130,18 @@ class _PinSetupScreenState extends ConsumerState<PinSetupScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 32),
           child: Column(
             children: [
-              const SizedBox(height: 56),
+              if (widget.isChange)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: IconButton(
+                    icon: const Icon(Icons.close_rounded),
+                    color: AppColors.textSecondary,
+                    onPressed: () => context.go(AppRoutes.settings),
+                  ),
+                )
+              else
+                const SizedBox(height: 48),
+              const SizedBox(height: 8),
 
               // Icon
               Container(
@@ -107,15 +167,10 @@ class _PinSetupScreenState extends ConsumerState<PinSetupScreen> {
 
               const SizedBox(height: 32),
 
-              Text(
-                _isConfirming ? 'Confirm your PIN' : 'Create a PIN',
-                style: AppTextStyles.headingLarge,
-              ),
+              Text(title, style: AppTextStyles.headingLarge),
               const SizedBox(height: 8),
               Text(
-                _isConfirming
-                    ? 'Enter your PIN again to confirm'
-                    : 'This PIN secures your Tajirika data',
+                subtitle,
                 style: AppTextStyles.bodyMedium,
                 textAlign: TextAlign.center,
               ),

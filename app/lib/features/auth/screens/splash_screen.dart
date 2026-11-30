@@ -14,32 +14,49 @@ class SplashScreen extends StatefulWidget {
 
 class _SplashScreenState extends State<SplashScreen>
     with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
-  late Animation<double> _fadeAnimation;
-  late Animation<double> _scaleAnimation;
+  /// Entrance animation length.
+  static const _animDuration = Duration(milliseconds: 1200);
+
+  /// Total time the splash stays on screen before moving on.
+  static const _holdDuration = Duration(milliseconds: 3500);
+
+  late final AnimationController _controller;
+  late final Animation<double> _fade;
+  late final Animation<double> _scale;
+  late final Animation<double> _taglineFade;
 
   @override
   void initState() {
     super.initState();
-    _controller = AnimationController(
-      duration: const Duration(milliseconds: 5000),
-      vsync: this,
+    _controller = AnimationController(duration: _animDuration, vsync: this);
+    _fade = CurvedAnimation(
+      parent: _controller,
+      curve: const Interval(0.0, 0.7, curve: Curves.easeOut),
     );
-    _fadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(parent: _controller, curve: Curves.easeIn),
+    _scale = Tween<double>(begin: 0.85, end: 1.0).animate(
+      CurvedAnimation(
+        parent: _controller,
+        curve: const Interval(0.0, 0.8, curve: Curves.easeOutBack),
+      ),
     );
-    _scaleAnimation = Tween<double>(begin: 0.85, end: 1.0).animate(
-      CurvedAnimation(parent: _controller, curve: Curves.easeOutBack),
+    _taglineFade = CurvedAnimation(
+      parent: _controller,
+      curve: const Interval(0.5, 1.0, curve: Curves.easeIn),
     );
     _controller.forward();
     _navigate();
   }
 
   Future<void> _navigate() async {
-    await Future.delayed(const Duration(milliseconds: 2200));
+    // Read storage while the splash is showing, then wait out the hold time.
+    final results = await Future.wait([
+      StorageService.isOnboarded(),
+      StorageService.isPinSet(),
+      Future.delayed(_holdDuration, () => true),
+    ]);
     if (!mounted) return;
-    final onboarded = await StorageService.isOnboarded();
-    final pinSet = await StorageService.isPinSet();
+    final onboarded = results[0];
+    final pinSet = results[1];
     if (!onboarded) {
       context.go(AppRoutes.onboarding);
     } else if (!pinSet) {
@@ -59,48 +76,59 @@ class _SplashScreenState extends State<SplashScreen>
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.background,
-      body: Center(
-        child: FadeTransition(
-          opacity: _fadeAnimation,
-          child: ScaleTransition(
-            scale: _scaleAnimation,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                // Logo
-                Container(
-                  width: 96,
-                  height: 96,
+      body: SafeArea(
+        child: Column(
+          children: [
+            const Spacer(flex: 3),
+            FadeTransition(
+              opacity: _fade,
+              child: ScaleTransition(
+                scale: _scale,
+                child: Container(
+                  width: 168,
+                  height: 168,
+                  padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
-                    color: AppColors.primary,
-                    borderRadius: BorderRadius.circular(28),
+                    color: AppColors.surface,
+                    borderRadius: BorderRadius.circular(40),
                     boxShadow: [
                       BoxShadow(
-                        color: AppColors.primary.withValues(alpha: 0.3),
-                        blurRadius: 24,
-                        offset: const Offset(0, 8),
+                        color: AppColors.primaryDark.withValues(alpha: 0.18),
+                        blurRadius: 32,
+                        offset: const Offset(0, 12),
                       ),
                     ],
                   ),
-                  child: const Icon(
-                    Icons.trending_up_rounded,
-                    size: 52,
-                    color: Colors.white,
+                  child: Image.asset(
+                    'assets/tajirika_logo.png',
+                    fit: BoxFit.contain,
+                    filterQuality: FilterQuality.high,
                   ),
                 ),
-                const SizedBox(height: 24),
-                Text(
-                  'Tajirika',
-                  style: AppTextStyles.displayLarge.copyWith(fontSize: 36),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'Spend smarter. Grow wealthier.',
-                  style: AppTextStyles.bodyMedium,
-                ),
-              ],
+              ),
             ),
-          ),
+            const SizedBox(height: 28),
+            FadeTransition(
+              opacity: _taglineFade,
+              child: Text(
+                'Spend smarter. Grow wealthier.',
+                style: AppTextStyles.bodyMedium.copyWith(letterSpacing: 0.3),
+              ),
+            ),
+            const Spacer(flex: 4),
+            FadeTransition(
+              opacity: _taglineFade,
+              child: const SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.2,
+                  color: AppColors.primary,
+                ),
+              ),
+            ),
+            const SizedBox(height: 40),
+          ],
         ),
       ),
     );

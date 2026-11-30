@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.database import engine, Base
 from app.ml.loader import init_models
-from app.routers import transactions, dashboard, forecast, anomalies, users
+from app.routers import transactions, dashboard, forecast, anomalies, users, merchants
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -47,6 +47,7 @@ app.include_router(transactions.router, prefix="/transactions", tags=["transacti
 app.include_router(dashboard.router, prefix="/dashboard", tags=["dashboard"])
 app.include_router(forecast.router, prefix="/forecast", tags=["forecast"])
 app.include_router(anomalies.router, prefix="/anomalies", tags=["anomalies"])
+app.include_router(merchants.router, prefix="/merchants", tags=["merchants"])
 
 
 @app.get("/health", tags=["health"])

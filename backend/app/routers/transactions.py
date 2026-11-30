@@ -26,10 +26,13 @@ logger = logging.getLogger(__name__)
 
 
 def _categorize(tx, user_id: str, db: Session, model) -> tuple[str, float, str]:
-    # 1. User merchant memory
-    mem = db.query(Merchant).filter_by(
-        user_id=user_id, merchant_id=tx.merchant_id
-    ).first()
+    # 1. User merchant memory (skip blank ids — e.g. SMS till payments have
+    #    no till number, and one label must not apply to all of them)
+    mem = None
+    if tx.merchant_id:
+        mem = db.query(Merchant).filter_by(
+            user_id=user_id, merchant_id=tx.merchant_id
+        ).first()
     if mem:
         return mem.category, 1.0, "user_memory"
 
@@ -69,6 +72,8 @@ def _categorize(tx, user_id: str, db: Session, model) -> tuple[str, float, str]:
 
 def _update_merchant_memory(user_id: str, tx, category: str, db: Session) -> None:
     """Upsert the user's merchant memory after labeling."""
+    if not tx.merchant_id:
+        return
     mem = db.query(Merchant).filter_by(
         user_id=user_id, merchant_id=tx.merchant_id
     ).first()

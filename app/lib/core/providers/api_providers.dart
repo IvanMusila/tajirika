@@ -6,7 +6,7 @@ import '../models/api_models.dart';
 final apiServiceProvider = Provider<ApiService>((ref) => ApiService());
 
 // ── Dashboard ──────────────────────────────────────────────────────────────
-final dashboardProvider = FutureProvider.autoDispose<DashboardResponse>((ref) {
+final dashboardProvider = FutureProvider<DashboardResponse>((ref) {
   return ref.watch(apiServiceProvider).getDashboard();
 });
 
@@ -26,12 +26,18 @@ final transactionsProvider =
 );
 
 // ── Forecast ───────────────────────────────────────────────────────────────
-final forecastProvider = FutureProvider.autoDispose<ForecastResponse>((ref) {
+final forecastProvider = FutureProvider<ForecastResponse>((ref) {
   return ref.watch(apiServiceProvider).getForecast();
 });
 
 // ── Anomalies ──────────────────────────────────────────────────────────────
-final anomaliesProvider =
-    FutureProvider.autoDispose<List<AnomalyModel>>((ref) {
-  return ref.watch(apiServiceProvider).getAnomalies(acknowledged: false);
+/// Spending alerts. Argument: true = dismissed, false = active.
+final alertsProvider =
+    FutureProvider.autoDispose.family<List<AnomalyModel>, bool>((ref, dismissed) {
+  return ref.watch(apiServiceProvider).getAnomalies(acknowledged: dismissed);
+});
+
+// ── Merchants ──────────────────────────────────────────────────────────────
+final merchantsProvider = FutureProvider.autoDispose<List<MerchantModel>>((ref) {
+  return ref.watch(apiServiceProvider).getMerchants();
 });

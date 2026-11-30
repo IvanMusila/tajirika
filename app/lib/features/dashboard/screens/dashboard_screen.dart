@@ -1,14 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:fl_chart/fl_chart.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../router/app_router.dart';
 import '../../../core/constants/app_text_styles.dart';
 import '../../../core/providers/api_providers.dart';
 import '../../../core/models/api_models.dart';
 import '../../../core/utils/category_utils.dart';
-import 'package:flutter_sms_inbox/flutter_sms_inbox.dart';
 import 'package:permission_handler/permission_handler.dart';
-import '../../../core/services/sms_service.dart';
+import '../../../core/providers/settings_provider.dart';
+import '../../../core/services/sms_sync_service.dart';
 
 class DashboardScreen extends ConsumerWidget {
   const DashboardScreen({super.key});
@@ -16,6 +18,8 @@ class DashboardScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final dashAsync = ref.watch(dashboardProvider);
+    // Kick off the once-per-session auto-sync (no-op if disabled in Settings).
+    ref.watch(startupSyncProvider);
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -90,9 +94,16 @@ class _DashboardContent extends StatelessWidget {
             const _SectionHeader(title: 'Spending breakdown'),
             const SizedBox(height: 12),
             _CategoriesSection(categories: data.categoryTotals),
-            if (data.recentAnomalies.isNotEmpty) ...[
+            if (data.recentAnomalies.isNotEmpty &&
+                ref.watch(settingsProvider).spendingAlerts) ...[
               const SizedBox(height: 20),
-              _AnomalyAlert(anomaly: data.recentAnomalies.first),
+              GestureDetector(
+                onTap: () => context.push(AppRoutes.alerts),
+                child: _AnomalyAlert(
+                  anomaly: data.recentAnomalies.first,
+                  moreCount: data.recentAnomalies.length - 1,
+                ),
+              ),
             ],
             const SizedBox(height: 20),
             const _SectionHeader(title: 'Stats'),
@@ -111,64 +122,27 @@ class _DashboardContent extends StatelessWidget {
 // ─────────────────────────────────────────────
 
 Future<void> _syncFromInbox(BuildContext context, WidgetRef ref) async {
-  final status = await Permission.sms.request();
-  if (!status.isGranted) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('SMS permission required')));
-    return;
-  }
+  // Capture the messenger up front so no BuildContext is used across awaits.
+  final messenger = ScaffoldMessenger.of(context);
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(const SnackBar(content: Text('Syncing M-Pesa messages…')));
 
-  ScaffoldMessenger.of(context).showSnackBar(
-    const SnackBar(
-      content: Text('Reading M-Pesa messages…'),
-      duration: Duration(seconds: 2),
-    ),
-  );
+  final outcome = await runSmsSync(ref);
 
-  final query = SmsQuery();
-
-  final allMessages = await query.querySms(kinds: [SmsQueryKind.inbox]);
-
-  final mpesaMessages = allMessages.where((m) {
-    final body = m.body ?? '';
-    return body.contains('Confirmed') &&
-        body.contains('M-PESA') &&
-        body.contains('New M-PESA balance is Ksh');
-  }).toList();
-
-  debugPrint(
-    '[SMS] Total inbox: ${allMessages.length}, M-Pesa: ${mpesaMessages.length}',
-  );
-
-  final bodies = allMessages.map((m) => m.body ?? '').toList();
-  final parsed = MpesaSmsParser.parseAll(bodies);
-  final txBatch = parsed.map((p) => p.toJson()).toList();
-
-  debugPrint(
-    '[SMS] Parsed ${parsed.length} transactions from ${mpesaMessages.length} messages',
-  );
-
-  if (txBatch.isEmpty) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('No M-Pesa transactions found in inbox')),
-    );
-    return;
-  }
-
-  final result = await ref.read(apiServiceProvider).syncTransactions(txBatch);
-  final synced = result['synced'] ?? 0;
-  final skipped = result['skipped'] ?? 0;
-
-  ref.refresh(dashboardProvider);
-  ref.refresh(forecastProvider);
-
-  ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(
-      content: Text('Done — $synced new, $skipped already synced'),
-      backgroundColor: AppColors.primary,
-    ),
-  );
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(
+      content: Text(outcome.message),
+      backgroundColor: switch (outcome.status) {
+        SyncStatus.done => AppColors.primary,
+        SyncStatus.failed => AppColors.error,
+        _ => null,
+      },
+      action: outcome.status == SyncStatus.permissionBlocked
+          ? SnackBarAction(label: 'Settings', onPressed: openAppSettings)
+          : null,
+    ));
 }
 
 // Future<void> _debugSmsAddresses(BuildContext context) async {
@@ -221,8 +195,23 @@ class _Header extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        // Sync button
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Tajirika',
+              style: AppTextStyles.headingLarge.copyWith(
+                color: AppColors.textPrimary,
+                fontWeight: FontWeight.w800,
+                fontSize: 28,
+              ),
+            ),
+            Text('Hello, Ivan', style: AppTextStyles.bodyLarge),
+          ],
+        ),
+        const Spacer(),
         Consumer(
           builder: (context, ref, _) {
             return GestureDetector(
@@ -251,7 +240,6 @@ class _Header extends StatelessWidget {
           },
         ),
         const SizedBox(width: 10),
-        // Notification bell (existing)
         Container(
           width: 44,
           height: 44,
@@ -371,7 +359,7 @@ class _RunwayCard extends StatelessWidget {
                 margin: const EdgeInsets.symmetric(horizontal: 20),
               ),
               _RunwayStatItem(
-                label: 'Monthly spend',
+                label: 'Forecast / mo',
                 value: CategoryUtils.formatAmount(monthlyForecast),
               ),
             ],
@@ -657,7 +645,8 @@ class _CategoryRow extends StatelessWidget {
 // ─────────────────────────────────────────────
 class _AnomalyAlert extends StatelessWidget {
   final AnomalySummary anomaly;
-  const _AnomalyAlert({required this.anomaly});
+  final int moreCount;
+  const _AnomalyAlert({required this.anomaly, this.moreCount = 0});
 
   @override
   Widget build(BuildContext context) {
@@ -701,6 +690,17 @@ class _AnomalyAlert extends StatelessWidget {
                       : anomaly.description,
                   style: AppTextStyles.bodyMedium.copyWith(fontSize: 12),
                 ),
+                if (moreCount > 0) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    // Backend sends at most 5 recent alerts, so no exact count.
+                    'More alerts · tap to view all',
+                    style: AppTextStyles.labelSmall.copyWith(
+                      color: AppColors.warning,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
