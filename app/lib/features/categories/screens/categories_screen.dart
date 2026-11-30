@@ -36,8 +36,6 @@ class _CategoriesScreenState extends ConsumerState<CategoriesScreen> {
           data: (data) {
             final cats  = data.categoryTotals;
             final total = cats.fold(0.0, (s, c) => s + c.total);
-            final visual = cats.where((c) => c.category != 'invisible').toList();
-            final visualTotal = visual.fold(0.0, (s, c) => s + c.total);
             return RefreshIndicator(
               color: AppColors.primary,
               onRefresh: () async => ref.refresh(dashboardProvider),
@@ -51,9 +49,9 @@ class _CategoriesScreenState extends ConsumerState<CategoriesScreen> {
                   Text('Last 30 days · ${CategoryUtils.formatAmount(total)} total',
                       style: AppTextStyles.bodyMedium),
                   const SizedBox(height: 24),
-                  if (visual.isNotEmpty)
+                  if (cats.isNotEmpty)
                     _DonutCard(
-                      categories: visual, totalAmount: visualTotal,
+                      categories: cats, totalAmount: total,
                       touchedIndex: _touchedIndex,
                       onTouch: (i) => setState(() => _touchedIndex = i),
                     ),

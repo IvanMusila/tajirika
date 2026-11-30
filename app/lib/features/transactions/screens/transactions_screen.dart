@@ -5,6 +5,7 @@ import '../../../core/constants/app_text_styles.dart';
 import '../../../core/providers/api_providers.dart';
 import '../../../core/models/api_models.dart';
 import '../../../core/utils/category_utils.dart';
+import '../../../shared/widgets/filter_pill.dart';
 
 const _kFilters = [
   ('All',          'all'),
@@ -163,35 +164,10 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                   const SizedBox(height: 12),
 
                   // Filter chips
-                  SizedBox(
-                    height: 36,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      itemCount: _kFilters.length,
-                      separatorBuilder: (_, __) => const SizedBox(width: 8),
-                      itemBuilder: (context, i) {
-                        final (label, value) = _kFilters[i];
-                        final isSelected = _selectedCategory == value;
-                        return GestureDetector(
-                          onTap: () => _onFilterChanged(value),
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 200),
-                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                            decoration: BoxDecoration(
-                              color: isSelected ? AppColors.primary : AppColors.surface,
-                              borderRadius: BorderRadius.circular(20),
-                              boxShadow: const [BoxShadow(
-                                  color: AppColors.shadow, blurRadius: 6, offset: Offset(0, 2))],
-                            ),
-                            child: Text(label,
-                                style: AppTextStyles.labelSmall.copyWith(
-                                  color: isSelected ? Colors.white : AppColors.textSecondary,
-                                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-                                )),
-                          ),
-                        );
-                      },
-                    ),
+                  FilterPillRow<String>(
+                    options: _kFilters,
+                    selected: _selectedCategory,
+                    onSelected: _onFilterChanged,
                   ),
                   const SizedBox(height: 16),
                 ],
@@ -303,11 +279,14 @@ class _TransactionItem extends StatelessWidget {
     ];
     showModalBottomSheet(
       context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
       backgroundColor: AppColors.surface,
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (_) => Padding(
-        padding: const EdgeInsets.all(24),
+      builder: (sheetCtx) => Padding(
+        padding: EdgeInsets.fromLTRB(
+            24, 24, 24, 24 + MediaQuery.of(sheetCtx).viewPadding.bottom),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -331,7 +310,7 @@ class _TransactionItem extends StatelessWidget {
                 trailing: tx.category == cat
                     ? const Icon(Icons.check_rounded, color: AppColors.primary)
                     : null,
-                onTap: () { Navigator.pop(context); onLabel(cat); },
+                onTap: () { Navigator.pop(sheetCtx); onLabel(cat); },
               );
             }),
           ],
