@@ -11,6 +11,8 @@ import '../features/transactions/screens/transactions_screen.dart';
 import '../features/categories/screens/categories_screen.dart';
 import '../features/forecast/screens/forecast_screen.dart';
 import '../features/settings/screens/settings_screen.dart';
+import '../features/settings/screens/merchant_labels_screen.dart';
+import '../features/alerts/screens/alerts_screen.dart';
 import '../core/constants/app_colors.dart';
 
 // Route name constants
@@ -24,6 +26,8 @@ class AppRoutes {
   static const String categories = '/categories';
   static const String forecast = '/forecast';
   static const String settings = '/settings';
+  static const String merchantLabels = '/settings/merchants';
+  static const String alerts = '/dashboard/alerts';
 }
 
 final appRouterProvider = Provider<GoRouter>((ref) {
@@ -40,7 +44,9 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: AppRoutes.pinSetup,
-        builder: (context, state) => const PinSetupScreen(),
+        builder: (context, state) => PinSetupScreen(
+          isChange: state.uri.queryParameters['change'] == '1',
+        ),
       ),
       GoRoute(
         path: AppRoutes.pinEntry,
@@ -49,12 +55,18 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       // Main app shell with bottom navigation
       ShellRoute(
         builder: (context, state, child) {
-          return MainShell(child: child);
+          return MainShell(location: state.uri.path, child: child);
         },
         routes: [
           GoRoute(
             path: AppRoutes.dashboard,
             builder: (context, state) => const DashboardScreen(),
+            routes: [
+              GoRoute(
+                path: 'alerts',
+                builder: (context, state) => const AlertsScreen(),
+              ),
+            ],
           ),
           GoRoute(
             path: AppRoutes.transactions,
@@ -71,6 +83,12 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: AppRoutes.settings,
             builder: (context, state) => const SettingsScreen(),
+            routes: [
+              GoRoute(
+                path: 'merchants',
+                builder: (context, state) => const MerchantLabelsScreen(),
+              ),
+            ],
           ),
         ],
       ),
@@ -81,19 +99,23 @@ final appRouterProvider = Provider<GoRouter>((ref) {
 // Bottom navigation shell
 class MainShell extends StatefulWidget {
   final Widget child;
-  const MainShell({super.key, required this.child});
+  final String location;
+  const MainShell({super.key, required this.child, required this.location});
 
   @override
   State<MainShell> createState() => _MainShellState();
 }
 
 class _MainShellState extends State<MainShell> {
-  int _currentIndex = 0;
-
-  void _onTap(int index) {
-    setState(() => _currentIndex = index);
-    context.go(_routes[index]);
+  // Derived from the current route so the right tab is highlighted after
+  // navigating in from outside the shell (e.g. back from Change PIN).
+  int get _currentIndex {
+    final loc = widget.location;
+    final i = _routes.indexWhere((r) => loc == r || loc.startsWith('$r/'));
+    return i < 0 ? 0 : i;
   }
+
+  void _onTap(int index) => context.go(_routes[index]);
 
   final List<String> _routes = [
     AppRoutes.dashboard,
