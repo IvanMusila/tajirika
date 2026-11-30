@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+
 /// A parsed M-Pesa SMS message, ready to send to POST /transactions/sync
 class ParsedMpesaSms {
   final String receiptNo;
