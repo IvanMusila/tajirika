@@ -76,3 +76,14 @@ def save_anomaly_model(user_id: str, payload: dict, model_dir: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     joblib.dump(payload, path)
     _store["anomalies"][user_id] = payload
+
+
+def delete_user_models(user_id: str, model_dir: str) -> None:
+    """Remove a user's forecast/anomaly models from disk and the cache."""
+    for kind in ("forecast", "anomaly"):
+        path = Path(model_dir) / kind / f"{kind}_{user_id}.pkl"
+        if path.exists():
+            path.unlink()
+            logger.info(f"Deleted {path}")
+    _store["forecasts"].pop(user_id, None)
+    _store["anomalies"].pop(user_id, None)

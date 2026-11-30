@@ -15,6 +15,30 @@ class RegisterResponse(BaseModel):
     created_at: datetime
 
 
+class ClearDataResponse(BaseModel):
+    transactions: int
+    merchants: int
+    anomalies: int
+    forecasts: int
+
+
+# ── Merchants ─────────────────────────────────────────────────────────────────
+
+class MerchantOut(BaseModel):
+    merchant_id: str
+    merchant_name: str
+    category: str
+    tx_count: int
+    total_amount: float
+    last_seen: datetime
+    saved: bool          # True when the user has pinned this label
+
+
+class MerchantUpdateRequest(BaseModel):
+    device_token: str
+    category: str
+
+
 # ── Transactions ──────────────────────────────────────────────────────────────
 
 class TransactionIn(BaseModel):
