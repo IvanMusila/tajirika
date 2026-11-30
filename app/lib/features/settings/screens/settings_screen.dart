@@ -1,10 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:permission_handler/permission_handler.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_text_styles.dart';
+import '../../../core/providers/api_providers.dart';
+import '../../../core/providers/settings_provider.dart';
+import '../../../core/services/sms_sync_service.dart';
 import '../../../core/services/storage_service.dart';
 import '../../../router/app_router.dart';
+import '../../auth/providers/auth_provider.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -14,8 +19,93 @@ class SettingsScreen extends ConsumerStatefulWidget {
 }
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
-  bool _smsSync = true;
-  bool _notifications = true;
+  bool _syncing = false;
+  bool _clearing = false;
+
+  String _lastSyncedLabel(DateTime? t) {
+    if (t == null) return 'Up to date';
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final day = DateTime(t.year, t.month, t.day);
+    final h = t.hour % 12 == 0 ? 12 : t.hour % 12;
+    final time = '$h:${t.minute.toString().padLeft(2, '0')} '
+        '${t.hour < 12 ? 'AM' : 'PM'}';
+    final diff = today.difference(day).inDays;
+    final when = diff == 0
+        ? 'Today'
+        : diff == 1
+            ? 'Yesterday'
+            : '${t.day}/${t.month}/${t.year}';
+    return 'Last synced: $when $time';
+  }
+
+  Future<void> _syncNow() async {
+    if (_syncing) return;
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _syncing = true);
+    final outcome = await runSmsSync(ref);
+    if (mounted) setState(() => _syncing = false);
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(outcome.message),
+        backgroundColor: switch (outcome.status) {
+          SyncStatus.done => AppColors.primary,
+          SyncStatus.failed => AppColors.error,
+          _ => null,
+        },
+        action: outcome.status == SyncStatus.permissionBlocked
+            ? SnackBarAction(label: 'Settings', onPressed: openAppSettings)
+            : null,
+      ));
+  }
+
+  Future<void> _toggleSmsSync(bool v) async {
+    await ref.read(settingsProvider.notifier).setSmsAutoSync(v);
+    if (!v) return;
+    // Auto-sync never prompts, so ask for permission now while the user is here.
+    final status = await Permission.sms.request();
+    if (!mounted || status.isGranted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: const Text('Auto-sync needs SMS permission'),
+      action: status.isPermanentlyDenied
+          ? SnackBarAction(label: 'Settings', onPressed: openAppSettings)
+          : null,
+    ));
+  }
+
+  Future<void> _logout(BuildContext context) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text('Log out?', style: AppTextStyles.headingSmall),
+        content: Text(
+          "You'll need your PIN to get back in. Your data stays saved.",
+          style: AppTextStyles.bodyMedium,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text('Cancel',
+                style: AppTextStyles.bodyMedium
+                    .copyWith(color: AppColors.textSecondary)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text('Log out',
+                style: AppTextStyles.bodyMedium
+                    .copyWith(color: AppColors.primary)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    ref.read(authProvider.notifier).logout();
+    // go() replaces the stack, so Back can't return into the app unlocked.
+    context.go(AppRoutes.pinEntry);
+  }
 
   Future<void> _clearData(BuildContext context) async {
     final confirmed = await showDialog<bool>(
@@ -27,7 +117,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ),
         title: Text('Clear all data?', style: AppTextStyles.headingSmall),
         content: Text(
-          'This will delete all your transactions, categories and settings. This cannot be undone.',
+          'This deletes all your transactions, merchant labels, alerts and '
+          'forecasts from the server, and resets your PIN and settings on '
+          'this phone. This cannot be undone.',
           style: AppTextStyles.bodyMedium,
         ),
         actions: [
@@ -51,14 +143,34 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ),
     );
 
-    if (confirmed == true) {
-      await StorageService.clearAll();
-      if (context.mounted) context.go(AppRoutes.onboarding);
+    if (confirmed != true || !context.mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _clearing = true);
+    try {
+      // Server first: if it fails, keep the local PIN so the user isn't
+      // signed out while their data is still on the server.
+      await ref.read(apiServiceProvider).clearAllData();
+    } catch (e) {
+      if (mounted) setState(() => _clearing = false);
+      messenger.showSnackBar(SnackBar(
+        content: Text('Could not clear server data: $e'),
+        backgroundColor: AppColors.error,
+      ));
+      return;
     }
+    await StorageService.clearAll();
+    ref.invalidate(dashboardProvider);
+    ref.invalidate(forecastProvider);
+    ref.invalidate(transactionsProvider);
+    ref.invalidate(merchantsProvider);
+    await ref.read(settingsProvider.notifier).reload();
+    if (context.mounted) context.go(AppRoutes.onboarding);
   }
 
   @override
   Widget build(BuildContext context) {
+    final settings = ref.watch(settingsProvider);
+
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
@@ -84,7 +196,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     icon: Icons.lock_outline_rounded,
                     iconColor: AppColors.primary,
                     label: 'Change PIN',
-                    onTap: () => context.go(AppRoutes.pinSetup),
+                    showChevron: true,
+                    onTap: () => context.go('${AppRoutes.pinSetup}?change=1'),
+                  ),
+                  const Divider(height: 1, color: AppColors.background, indent: 56),
+                  _SettingsTile(
+                    icon: Icons.logout_rounded,
+                    iconColor: AppColors.textSecondary,
+                    label: 'Log out',
+                    subtitle: 'Lock the app — your PIN is needed to get back in',
+                    onTap: () => _logout(context),
                   ),
                 ],
               ),
@@ -99,26 +220,44 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     icon: Icons.sms_outlined,
                     iconColor: const Color(0xFF64B5F6),
                     label: 'SMS sync',
-                    subtitle: 'Read M-Pesa messages automatically',
-                    value: _smsSync,
-                    onChanged: (v) => setState(() => _smsSync = v),
+                    subtitle: 'Sync M-Pesa messages each time the app opens',
+                    value: settings.smsAutoSync,
+                    onChanged: _toggleSmsSync,
                   ),
                   const Divider(height: 1, color: AppColors.background, indent: 56),
                   _SettingsTile(
                     icon: Icons.sync_rounded,
                     iconColor: const Color(0xFF8BC4A0),
-                    label: 'Sync now',
-                    subtitle: 'Last synced: Today 9:14 AM',
-                    onTap: () {},
+                    label: _syncing ? 'Syncing…' : 'Sync now',
+                    subtitle: _lastSyncedLabel(settings.lastSynced),
+                    onTap: _syncNow,
+                    trailing: _syncing
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2, color: AppColors.primary),
+                          )
+                        : null,
                   ),
                   const Divider(height: 1, color: AppColors.background, indent: 56),
                   _SettingsToggleTile(
                     icon: Icons.notifications_none_rounded,
                     iconColor: const Color(0xFFFFB74D),
-                    label: 'Notifications',
-                    subtitle: 'Spending alerts and weekly reports',
-                    value: _notifications,
-                    onChanged: (v) => setState(() => _notifications = v),
+                    label: 'Spending alerts',
+                    subtitle: 'Show unusual-spending alerts on the dashboard',
+                    value: settings.spendingAlerts,
+                    onChanged: (v) =>
+                        ref.read(settingsProvider.notifier).setSpendingAlerts(v),
+                  ),
+                  const Divider(height: 1, color: AppColors.background, indent: 56),
+                  _SettingsTile(
+                    icon: Icons.warning_amber_rounded,
+                    iconColor: AppColors.warning,
+                    label: 'View alerts',
+                    subtitle: 'Unusual payments and weekly spending spikes',
+                    showChevron: true,
+                    onTap: () => context.push(AppRoutes.alerts),
                   ),
                 ],
               ),
@@ -133,8 +272,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     icon: Icons.storefront_outlined,
                     iconColor: const Color(0xFFBA68C8),
                     label: 'Merchant labels',
-                    subtitle: 'View and edit your saved merchants',
-                    onTap: () {},
+                    subtitle: 'View and edit merchant categories',
+                    onTap: () => context.go(AppRoutes.merchantLabels),
                     showChevron: true,
                   ),
                 ],
@@ -154,12 +293,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     showChevron: true,
                   ),
                   const Divider(height: 1, color: AppColors.background, indent: 56),
-                  _SettingsTile(
+                  const _SettingsTile(
                     icon: Icons.tag_rounded,
                     iconColor: AppColors.textSecondary,
                     label: 'Version',
                     subtitle: 'Tajirika v1.0.0',
-                    onTap: () {},
                   ),
                 ],
               ),
@@ -173,10 +311,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   _SettingsTile(
                     icon: Icons.delete_outline_rounded,
                     iconColor: AppColors.error,
-                    label: 'Clear all data',
+                    label: _clearing ? 'Clearing…' : 'Clear all data',
                     labelColor: AppColors.error,
                     subtitle: 'Permanently delete everything',
-                    onTap: () => _clearData(context),
+                    onTap: _clearing ? null : () => _clearData(context),
                   ),
                 ],
               ),
@@ -202,12 +340,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   void _showHowItWorks(BuildContext context) {
     showModalBottomSheet(
       context: context,
+      // Open above the shell so the floating nav pill doesn't cover it.
+      useRootNavigator: true,
+      isScrollControlled: true,
       backgroundColor: AppColors.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.all(24),
+      builder: (ctx) => SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+            24, 24, 24, 24 + MediaQuery.of(ctx).viewPadding.bottom),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
@@ -329,8 +471,9 @@ class _SettingsTile extends StatelessWidget {
   final String label;
   final Color? labelColor;
   final String? subtitle;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final bool showChevron;
+  final Widget? trailing;
 
   const _SettingsTile({
     required this.icon,
@@ -338,8 +481,9 @@ class _SettingsTile extends StatelessWidget {
     required this.label,
     this.labelColor,
     this.subtitle,
-    required this.onTap,
+    this.onTap,
     this.showChevron = false,
+    this.trailing,
   });
 
   @override
@@ -383,6 +527,7 @@ class _SettingsTile extends StatelessWidget {
                 ],
               ),
             ),
+            if (trailing != null) trailing!,
             if (showChevron)
               const Icon(
                 Icons.chevron_right_rounded,
